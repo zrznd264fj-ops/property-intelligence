@@ -33,3 +33,46 @@ No hosted project, schedule, paid connector, or external acquisition is configur
 1. Pilot one bounded source per workflow. Confirm source access and terms, checkpoint semantics, the area inventory, request and record limits, and how to resolve conflicting evidence. Verify record replay and record-level failure handling with representative offline fixtures before contacting live sources.
 2. Add separate GitHub Actions schedules with bounded timeouts and concurrency per workflow after a pilot demonstrates failure visibility, evidence quality, and correct coverage reporting. Obtain approval before any paid service or large-scale acquisition.
 3. Build the private Next.js dashboard with Leaflet. Authenticate operators, enforce authorisation server-side, and give the dashboard access only to the properties, evidence summaries, and operational metrics it needs. Validate map data, coverage and missing-data states, and unauthorised requests before deployment.
+
+## Live acquisition and commercial triage
+
+The Companies House and London GitHub Actions workflows use short-lived GitHub
+OIDC credentials. The Edge gateway checks the repository ID, branch, event,
+workflow path, audience, expiry and signature and only calls the operation
+belonging to that workflow. Keep the Supabase anonymous and authenticated roles
+away from the internal RPCs. Planning and company records are deduplicated by
+their source identity and content hash. Successful runs advance their own
+watermarks. A failed window leaves its checkpoint in place.
+
+Company profile refresh visits one England and one Wales candidate per hourly
+run. The initial England seed uses the RG, CB, DE and GU office postcode areas
+and the Wales seed uses CF. These routes are intentionally small. Broader
+coverage needs a reliable geographic inventory. Companies House registered
+offices do not supply managed-property evidence. The manual checkpoint canary
+exercises the same two-scope path as the schedule. Default manual runs replay
+fixed real pilots and leave the scheduled checkpoints in place.
+
+The existing RMC task owns independent property research. The reviewed archive
+reconciliation stages records with prior work before inventory-only rows.
+`scripts/prioritise_rmc_archive.py` verifies the backup and restored SQLite
+checksums, routes candidates using office geography, and retains source rows
+and archived evidence references. Compare candidate company numbers with the
+live database before importing. The bounded pilot inserted ten missing
+companies per country routing bucket and queued follow-up without declaring
+any as a current managing organisation. The archive cursor denotes the last
+selected source row, not complete geographic coverage.
+
+`intelligence.commercial_lead` holds reviewed prospects and actionable
+opportunities separately from raw evidence. The score is three times evidence,
+two times commercial fit, scale, and two times timing, each graded zero to
+three. Review the scope and sources before recommending outreach. Historical
+unit counts retain their original scope. The private dashboard shows evidence
+links, current review status and a precision label on map points. The weekly
+shortlist reads the ranked commercial records and keeps outreach for review.
+
+The London Datahub checkpoint covers its authority validation window only.
+Council discoveries outside that feed, current housing procurement, title
+ownership, and independent building/director verification require their own
+evidence. A checked but unchanged source is a successful zero-write window.
+Separate schedule event history from manually dispatched canaries when
+reporting unattended verification.

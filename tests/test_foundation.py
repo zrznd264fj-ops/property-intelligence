@@ -196,3 +196,53 @@ def test_live_dashboard_and_pipeline_isolation(db):
     assert data["recent"][0]["external_id"] == RECORD[0]
     assert data["planning"][0]["slug"] == "fixture-scheme"
     assert db.execute(query, (token, "actor-b", "read", None)).fetchone()[0]["pipeline"] == []
+
+
+def test_acquisition_gateways_replay_and_checkpoint(db):
+    import base64
+
+    from psycopg.types.json import Jsonb
+
+    db.execute("""INSERT INTO intelligence.source (id,workflow,name) VALUES
+                ('companies-house:rmc-rtm:profiles','rmc_rtm','Synthetic CH'),
+                ('gla-planning-london-datahub','planning','Synthetic GLA')""")
+    db.execute("""INSERT INTO intelligence.coverage_scope(source_id,area_code,country) VALUES
+                ('companies-house:rmc-rtm:profiles','england','England'),
+                ('companies-house:rmc-rtm:profiles','wales','Wales'),
+                ('gla-planning-london-datahub','Test London','England')""")
+
+    def encode(payload):
+        return base64.b64encode(payload).decode()
+
+    def call(function, step, data):
+        from psycopg import sql
+        return db.execute(
+            sql.SQL("SELECT public.{}(%s,%s)").format(sql.Identifier(function)),
+            (step, Jsonb(data)),
+        ).fetchone()[0]
+
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+        db.execute("SET LOCAL ROLE anon")
+        call("charm_acquire", "start", {"pilot": True, "area": "wales"})
+    db.execute("SET LOCAL ROLE service_role")
+    for expected in (1, 0):
+        start = call("charm_acquire", "start", {"pilot": True, "area": "wales"})
+        assert start["companies"] == ["12606798"]
+        saved = call("charm_acquire", "finish", {
+            "run": start["run"], "area": "wales",
+            "records": [{"company": "12606798", "status": 200,
+                         "body": encode(b'{"company_number":"12606798"}')}],
+        })
+        assert saved["added"] == expected
+    for expected in (1, 0):
+        start = call("charm_london_acquire", "start", {})
+        saved = call("charm_london_acquire", "finish", {
+            "run": start["run"],
+            "records": [["Test London", "ref-1",
+                         "https://planningdata.london.gov.uk/api-guest/applications/_source/abc",
+                         encode(b'{"lpa_app_no":"ref-1"}')]],
+        })
+        assert saved["added"] == expected
+        assert saved["received"] == 1
+        assert db.execute("""SELECT checkpoint->>'daily_london_validated_through'
+                             FROM intelligence.coverage_scope WHERE source_id='gla-planning-london-datahub'""").fetchone() == (saved["end"],)

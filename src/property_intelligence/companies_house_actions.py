@@ -66,8 +66,9 @@ def main():
     try:
         token_url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&" + urlencode({"audience": AUDIENCE})
         token = request_json(token_url, os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])["value"]
-        pilot = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-        areas = [os.environ.get("PILOT_AREA") or "england"] if pilot else ["england", "wales"]
+        requested = os.environ.get("PILOT_AREA") or "england"
+        pilot = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and requested != "checkpoint-canary"
+        areas = [requested] if pilot else ["england", "wales"]
         failures = []
         for area in areas:
             try:

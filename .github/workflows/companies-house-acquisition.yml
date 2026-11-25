@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       area:
-        description: Pilot area to replay
+        description: Pilot area or scheduled checkpoint canary
         type: choice
-        options: [england, wales]
+        options: [england, wales, checkpoint-canary]
         default: england
   schedule:
     - cron: '11 * * * *'
