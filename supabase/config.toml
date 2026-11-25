@@ -1,0 +1,4 @@
+project_id = "property-intelligence"
+
+[api]
+schemas = ["public", "graphql_public"]
