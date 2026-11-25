@@ -41,7 +41,20 @@ jobs:
                       raise SystemExit(stage + " did not report success")
                   return payload["result"]
               except urllib.error.HTTPError as error:
-                  raise SystemExit(f"{stage} returned HTTP {error.code}") from None
+                  details = {
+                      "Access denied: You need to provide your API Key to perform this operation": "API key missing or unrecognised",
+                      "You have not yet signed the licence for this dataset": "dataset licence has not been accepted",
+                      "You have not paid for access to this dataset": "account lacks dataset entitlement",
+                  }
+                  reason = ""
+                  if error.code == 403:
+                      try:
+                          message = json.loads(error.read(4096)).get("error")
+                          reason = details.get(message, "") if isinstance(message, str) else ""
+                      except (ValueError, AttributeError, OSError):
+                          pass
+                  suffix = f" ({reason})" if reason else ""
+                  raise SystemExit(f"{stage} returned HTTP {error.code}{suffix}") from None
               except Exception as error:
                   raise SystemExit(f"{stage} failed ({type(error).__name__})") from None
 
