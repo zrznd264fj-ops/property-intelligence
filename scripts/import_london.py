@@ -37,7 +37,7 @@ def literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def statements(response):
+def applications(response):
     result = response["hits"]
     hits = result["hits"]
     if result["total"] != {"value": len(hits), "relation": "eq"} or response.get("timed_out") or response.get("_shards", {}).get("failed"):
@@ -56,6 +56,11 @@ def statements(response):
         if key in records and records[key] != record:
             raise ValueError(f"Conflicting source records for {key}")
         records[key] = record
+    return records
+
+
+def statements(response):
+    records = applications(response)
     yield (
         "insert into intelligence.source (id, workflow, name) values "
         f"('{SOURCE}', 'planning', 'Planning London Datahub') on conflict do nothing;\n"
