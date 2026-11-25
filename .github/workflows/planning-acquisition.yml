@@ -1,0 +1,86 @@
+name: London planning acquisition
+on:
+  schedule:
+    - cron: '37 6 * * *'
+      timezone: Europe/London
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: london-planning-acquisition
+  cancel-in-progress: false
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - name: Acquire and checkpoint London applications
+        env:
+          DATABASE_URL: ${{ secrets.PLANNING_WORKER_DATABASE_URL }}
+          PGSSLROOTCERT: system
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          from datetime import date, datetime, timedelta
+          from urllib.error import HTTPError
+          from zoneinfo import ZoneInfo
+
+          import psycopg
+          from property_intelligence import store
+
+          sys.path.insert(0, "scripts")
+          from import_london import SOURCE, fetch, statements
+
+          if not os.getenv("DATABASE_URL"):
+              raise SystemExit("Missing planning worker database URL.")
+          try:
+              db = psycopg.connect(
+                  os.environ["DATABASE_URL"], sslmode="verify-full",
+                  connect_timeout=10, autocommit=True,
+              )
+          except (KeyError, psycopg.Error):
+              raise SystemExit("Database connection failed. Configure the certificate-verified planning worker login.")
+
+          with db:
+              run_id = store.start_run(db, "planning")
+              try:
+                  last = db.execute(
+                      """SELECT max(checkpoint->>'daily_london_validated_through')
+                         FROM intelligence.coverage_scope WHERE source_id=%s""",
+                      (SOURCE,),
+                  ).fetchone()[0]
+                  today = datetime.now(ZoneInfo("Europe/London")).date()
+                  start = min(today - timedelta(days=6), date.fromisoformat(last)) if last else today - timedelta(days=6)
+                  end = min(today, start + timedelta(days=6))
+                  response = fetch(start, end)
+                  _, *inserts = statements(response)
+                  with db.transaction():
+                      added = sum(db.execute(query).fetchone()[0] for query in inserts)
+                      updated = db.execute(
+                          """UPDATE intelligence.coverage_scope
+                             SET checkpoint=jsonb_set(checkpoint, '{daily_london_validated_through}', to_jsonb(%s::text))
+                             WHERE source_id=%s""",
+                          (end.isoformat(), SOURCE),
+                      ).rowcount
+                      if not updated:
+                          raise ValueError("No London coverage scopes")
+                      observed = response["hits"]["total"]["value"]
+                      detail = f"{SOURCE} {start} to {end}: {observed} received, {added} new raw versions"
+                      store.event(db, run_id, "acquisition_complete", detail=detail)
+                      store.finish_run(db, run_id, "complete")
+                  print(detail)
+                  with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                      print(detail, file=summary)
+              except Exception as error:
+                  label = f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
+                  with db.transaction():
+                      store.event(db, run_id, "acquisition_failed", detail=f"{SOURCE}: {label}")
+                      store.finish_run(db, run_id, "failed")
+                  raise SystemExit(f"London acquisition failed ({label}). Check source limits, coverage scopes and database grants.")
+          PY
