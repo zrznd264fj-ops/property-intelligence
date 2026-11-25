@@ -41,3 +41,17 @@ DATABASE_URL="$TEST_DATABASE_URL" property-intelligence failures
 ```
 
 The rehearsal enqueues one raw record for each workflow. Repeating the same fixture preserves the existing raw and job counts. It records acquisition outcomes and makes no external requests. Review the [architecture and operations notes](docs/architecture.md) for transaction boundaries, production credentials, and phase acceptance criteria.
+
+### Companies House profile refresh
+
+Apply the Companies House source migration before dispatching the GitHub Actions
+profile acquisition workflow. It uses the existing `COMPANIES_HOUSE_API_KEY`
+secret and prefers `RMC_WORKER_DATABASE_URL`. Where the existing
+`PLANNING_WORKER_DATABASE_URL` login already inherits `property_worker`, that
+login also works. Each invocation requests at most two profiles from the
+reconciled raw company inventory. A valid profile is stored as raw source
+evidence and queued for subsequent research. HTTP 404 and 410 are logged per
+company. Other failures leave the profile cursor unchanged for the next run.
+The hourly workflow requires the repository variable
+`COMPANIES_HOUSE_ACQUISITION_ENABLED=true`. Enable it only after checking for
+overlap with existing RMC/RTM schedules.

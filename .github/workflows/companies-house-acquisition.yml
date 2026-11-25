@@ -1,0 +1,28 @@
+name: Companies House RMC and RTM profile acquisition
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: companies-house-rmc-rtm-profiles
+  cancel-in-progress: false
+jobs:
+  acquire:
+    if: github.event_name == 'workflow_dispatch' || vars.COMPANIES_HOUSE_ACQUISITION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - name: Checkpoint a bounded page of company profiles
+        env:
+          COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY }}
+          DATABASE_URL: ${{ secrets.RMC_WORKER_DATABASE_URL || secrets.PLANNING_WORKER_DATABASE_URL }}
+          PGSSLROOTCERT: system
+          COMPANIES_HOUSE_BATCH_LIMIT: '2'
+        run: python -m property_intelligence.companies_house
