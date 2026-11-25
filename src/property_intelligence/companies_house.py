@@ -90,7 +90,9 @@ def main():
     if not key or not dsn:
         raise SystemExit("Companies House key or worker database secret missing.")
     try:
-        db = psycopg.connect(dsn, autocommit=True, connect_timeout=10, sslmode="verify-full")
+        ca = os.getenv("PGSSLROOTCERT")
+        options = {"sslrootcert": ca} if ca else {}
+        db = psycopg.connect(dsn, autocommit=True, connect_timeout=10, sslmode="verify-full", **options)
     except psycopg.Error as error:
         diagnostic = str(error).lower()
         categories = {

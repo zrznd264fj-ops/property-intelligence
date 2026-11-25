@@ -23,6 +23,17 @@ jobs:
         env:
           COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY }}
           DATABASE_URL: ${{ secrets.RMC_WORKER_DATABASE_URL || secrets.PLANNING_WORKER_DATABASE_URL }}
-          PGSSLROOTCERT: system
+          RMC_WORKER_CA_PEM: ${{ secrets.RMC_WORKER_CA_PEM }}
           COMPANIES_HOUSE_BATCH_LIMIT: '2'
-        run: python -m property_intelligence.companies_house
+        run: |
+          set -eu
+          if [ -n "${RMC_WORKER_CA_PEM:-}" ]; then
+            umask 077
+            export PGSSLROOTCERT="$RUNNER_TEMP/charm-supabase-ca.pem"
+            printf '%s\n' "$RMC_WORKER_CA_PEM" > "$PGSSLROOTCERT"
+            trap 'rm -f "$PGSSLROOTCERT"' EXIT
+          else
+            export PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt
+          fi
+          unset RMC_WORKER_CA_PEM
+          python -m property_intelligence.companies_house

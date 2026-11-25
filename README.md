@@ -55,3 +55,19 @@ company. Other failures leave the profile cursor unchanged for the next run.
 The hourly workflow requires the repository variable
 `COMPANIES_HOUSE_ACQUISITION_ENABLED=true`. Enable it only after checking for
 overlap with existing RMC/RTM schedules.
+
+The acquisition runner verifies the PostgreSQL hostname and certificate. For a
+connection with a project-specific CA, add the official Supabase database CA
+certificate as `RMC_WORKER_CA_PEM` in GitHub Actions secrets. Use a worker DSN
+from Supabase Connect for the appropriate network and database role.
+
+### Dashboard gateway
+
+The private Sites Worker sends authenticated account IDs and fixed operations
+to the `charm-dashboard` Supabase Edge Function. Store the gateway token only
+in the Sites runtime secret and its SHA-256 digest in
+`intelligence.dashboard_gateway`. Supabase provides the Edge Function's
+service-role credential. The SQL RPC is restricted to that service role.
+Pipeline entries are scoped to the signed-in account and use request IDs for
+idempotent retries. The housing workbook views continue to use their published
+dataset while research management displays the latest source records.
