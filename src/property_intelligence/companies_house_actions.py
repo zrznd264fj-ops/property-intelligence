@@ -34,6 +34,31 @@ def request_json(url, token, data=None):
         raise RuntimeError(f"Gateway HTTP {error.code}{code}") from None
 
 
+def process_area(token, key, area, pilot):
+    start = request_json(GATEWAY, token, {"action": "start", "data": {"pilot": pilot, "area": area}})
+    identity = {"run": start["run"], "area": area}
+    try:
+        records = []
+        for company in start["companies"]:
+            try:
+                _, _, body = fetch_profile(company, key)
+                records.append({
+                    "company": company, "status": 200,
+                    "body": base64.b64encode(body).decode("ascii"),
+                })
+            except HTTPError as error:
+                if error.code not in (404, 410):
+                    raise
+                records.append({"company": company, "status": error.code})
+        return request_json(GATEWAY, token, {
+            "action": "finish", "data": {**identity, "records": records},
+        })
+    except Exception as error:
+        reason = f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
+        request_json(GATEWAY, token, {"action": "fail", "data": {**identity, "reason": reason}})
+        raise
+
+
 def main():
     key = os.environ.get("COMPANIES_HOUSE_API_KEY")
     if not key:
@@ -42,33 +67,22 @@ def main():
         token_url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&" + urlencode({"audience": AUDIENCE})
         token = request_json(token_url, os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])["value"]
         pilot = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-        start = request_json(GATEWAY, token, {"action": "start", "data": {"pilot": pilot}})
-        try:
-            records = []
-            for company in start["companies"]:
-                try:
-                    _, _, body = fetch_profile(company, key)
-                    records.append({
-                        "company": company, "status": 200,
-                        "body": base64.b64encode(body).decode("ascii"),
-                    })
-                except HTTPError as error:
-                    if error.code not in (404, 410):
-                        raise
-                    records.append({"company": company, "status": error.code})
-            result = request_json(GATEWAY, token, {
-                "action": "finish", "data": {"run": start["run"], "records": records},
-            })
-        except Exception as error:
-            reason = f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
-            request_json(GATEWAY, token, {"action": "fail", "data": {"run": start["run"], "reason": reason}})
-            raise
+        areas = [os.environ.get("PILOT_AREA") or "england"] if pilot else ["england", "wales"]
+        failures = []
+        for area in areas:
+            try:
+                print(json.dumps({"area": area, **process_area(token, key, area, pilot)}))
+            except Exception as error:
+                reason = f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
+                if isinstance(error, RuntimeError):
+                    reason = str(error)
+                failures.append(f"{area}: {reason}")
+        if failures:
+            raise RuntimeError("; ".join(failures))
     except RuntimeError as error:
         raise SystemExit(str(error)) from None
     except Exception as error:
-        label = f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
-        raise SystemExit(f"Companies House acquisition failed ({label})") from None
-    print(json.dumps(result))
+        raise SystemExit(f"Companies House acquisition failed ({type(error).__name__})") from None
 
 
 if __name__ == "__main__":

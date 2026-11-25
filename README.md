@@ -44,22 +44,16 @@ The rehearsal enqueues one raw record for each workflow. Repeating the same fixt
 
 ### Companies House profile refresh
 
-Apply the Companies House source migration before dispatching the GitHub Actions
-profile acquisition workflow. It uses the existing `COMPANIES_HOUSE_API_KEY`
-secret and prefers `RMC_WORKER_DATABASE_URL`. Where the existing
-`PLANNING_WORKER_DATABASE_URL` login already inherits `property_worker`, that
-login also works. Each invocation requests at most two profiles from the
-reconciled raw company inventory. A valid profile is stored as raw source
-evidence and queued for subsequent research. HTTP 404 and 410 are logged per
-company. Other failures leave the profile cursor unchanged for the next run.
-The hourly workflow requires the repository variable
-`COMPANIES_HOUSE_ACQUISITION_ENABLED=true`. Enable it only after checking for
-overlap with existing RMC/RTM schedules.
-
-The acquisition runner verifies the PostgreSQL hostname and certificate. For a
-connection with a project-specific CA, add the official Supabase database CA
-certificate as `RMC_WORKER_CA_PEM` in GitHub Actions secrets. Use a worker DSN
-from Supabase Connect for the appropriate network and database role.
+Apply the source and gateway migrations and deploy `charm-acquire`.
+GitHub Actions uses the existing `COMPANIES_HOUSE_API_KEY` and a short-lived
+GitHub workload identity restricted to the named workflow on `main`. The
+separate hourly job refreshes one company in England and one in Wales using
+independent checkpoints. The first seed set uses known unambiguous registered
+office postcode areas as a discovery proxy. A registered office supplies no
+evidence about the location of a managed building. The job writes only its
+Companies House profile source and queues new versions for research. Existing
+archive and independent property research tasks keep their respective roles.
+Manual runs replay the fixed pilot without moving scheduled cursors.
 
 ### Dashboard gateway
 

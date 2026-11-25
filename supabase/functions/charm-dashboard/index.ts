@@ -25,7 +25,16 @@ Deno.serve(async (request) => {
       signal: AbortSignal.timeout(12000),
     });
     if (!result.ok) return fail([401,403,409,400].includes(result.status) ? result.status : 502);
-    return new Response(result.body, {headers});
+    if (input.action !== "read") return new Response(result.body, {headers});
+    const leads = await fetch(project + "/rest/v1/rpc/charm_shortlist", {
+      method: "POST",
+      headers: {apikey: service, Authorization: "Bearer " + service, "Content-Type": "application/json"},
+      body: JSON.stringify({gateway}),
+      signal: AbortSignal.timeout(12000),
+    });
+    const data = await result.json();
+    data.leads = leads.ok ? await leads.json() : null;
+    return new Response(JSON.stringify(data), {headers});
   } catch {
     return fail(502);
   }
