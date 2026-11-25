@@ -1,0 +1,22 @@
+name: Companies House credential check
+on:
+  push:
+    paths:
+      - .github/workflows/companies-house-check.yml
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY }}
+    steps:
+      - name: Verify public company profile access
+        shell: bash
+        run: |
+          set -eu
+          test -n "$COMPANIES_HOUSE_API_KEY" || { echo "Repository secret is unavailable"; exit 1; }
+          status=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' --user "$COMPANIES_HOUSE_API_KEY:" https://api.company-information.service.gov.uk/company/00000006)
+          echo "Companies House returned HTTP $status"
+          test "$status" = 200
