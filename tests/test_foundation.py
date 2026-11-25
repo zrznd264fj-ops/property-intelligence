@@ -205,11 +205,17 @@ def test_acquisition_gateways_replay_and_checkpoint(db):
 
     db.execute("""INSERT INTO intelligence.source (id,workflow,name) VALUES
                 ('companies-house:rmc-rtm:profiles','rmc_rtm','Synthetic CH'),
-                ('gla-planning-london-datahub','planning','Synthetic GLA')""")
+                ('gla-planning-london-datahub','planning','Synthetic GLA'),
+                ('recovery:rmc:acquisition-v8','rmc_rtm','Synthetic archive')""")
     db.execute("""INSERT INTO intelligence.coverage_scope(source_id,area_code,country) VALUES
                 ('companies-house:rmc-rtm:profiles','england','England'),
                 ('companies-house:rmc-rtm:profiles','wales','Wales'),
-                ('gla-planning-london-datahub','Test London','England')""")
+                ('gla-planning-london-datahub','Test London','England'),
+                ('recovery:rmc:acquisition-v8','england','England')""")
+    db.execute("""INSERT INTO intelligence.raw_record(source_id,area_code,external_id,source_url,body)
+                VALUES ('recovery:rmc:acquisition-v8','england','companies:12345678',
+                    'https://example.invalid/archive',
+                    convert_to('{"payload":{"registered_office_postcode":"CF10 1AA"}}','UTF8'))""")
 
     def encode(payload):
         return base64.b64encode(payload).decode()
@@ -234,6 +240,14 @@ def test_acquisition_gateways_replay_and_checkpoint(db):
                          "body": encode(b'{"company_number":"12606798"}')}],
         })
         assert saved["added"] == expected
+    scheduled = call("charm_acquire", "start", {"pilot": False, "area": "wales"})
+    assert scheduled["companies"] == ["12345678"]
+    assert call("charm_acquire", "finish", {
+        "run": scheduled["run"], "area": "wales",
+        "records": [{"company": "12345678", "status": 404}],
+    })["unavailable"] == 1
+    assert db.execute("""SELECT checkpoint->>'after' FROM intelligence.coverage_scope
+                         WHERE source_id='companies-house:rmc-rtm:profiles' AND area_code='wales'""").fetchone() == ("12345678",)
     for expected in (1, 0):
         start = call("charm_london_acquire", "start", {})
         saved = call("charm_london_acquire", "finish", {
