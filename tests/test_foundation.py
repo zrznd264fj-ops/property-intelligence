@@ -23,14 +23,27 @@ def dsn():
     with psycopg.connect(base, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
         target = psycopg.conninfo.make_conninfo(base, dbname=database)
+        roles = ("anon", "authenticated", "service_role", "property_worker", "property_reporter")
+        preexisting = {name for (name,) in admin.execute(
+            "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", (list(roles),)
+        )}
+        if preexisting.intersection(("property_worker", "property_reporter")):
+            admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(database)))
+            pytest.fail("Use a disposable cluster without the platform's worker and reporter roles")
         try:
+            for name in roles[:3]:
+                if name not in preexisting:
+                    privilege = sql.SQL(" BYPASSRLS" if name == "service_role" else "")
+                    admin.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(name)) + privilege)
             with psycopg.connect(target, autocommit=True) as setup:
                 for migration in sorted((ROOT / "supabase/migrations").glob("*.sql")):
                     setup.execute(migration.read_text())
             yield target
         finally:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))
-            admin.execute("DROP ROLE IF EXISTS property_worker, property_reporter")
+            for name in roles:
+                if name not in preexisting:
+                    admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(name)))
 
 
 @pytest.fixture
@@ -153,3 +166,33 @@ def test_offline_workflow_rehearsal(db, dsn, tmp_path):
         assert runner.execute(
             "SELECT count(*) FROM intelligence.research_job WHERE state='queued'"
         ).fetchone() == (2,)
+
+
+def test_live_dashboard_and_pipeline_isolation(db):
+    from psycopg.types.json import Jsonb
+
+    token = "f" * 64
+    db.execute("INSERT INTO intelligence.dashboard_gateway VALUES (true, sha256(convert_to(%s,'UTF8')))", (token,))
+    db.execute("""INSERT INTO intelligence.planning_scheme
+                  (slug,name,source_id,primary_authority,primary_reference,next_action)
+                  VALUES ('fixture-scheme','Fixture scheme','fixture','test','fixture-ref','Check')""")
+    ingest(db)
+    query = "SELECT public.charm_dashboard(%s,%s,%s,%s)"
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+        db.execute("SET LOCAL ROLE anon")
+        db.execute(query, (token, "actor-a", "read", None))
+    db.execute("SET LOCAL ROLE service_role")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+        db.execute(query, ("0" * 64, "actor-a", "read", None))
+    entry = Jsonb({
+        "requestId": "a8c8ae90-8cea-4dd6-bf38-1bbd3cf53b51",
+        "slug": "fixture-scheme", "stage": "Contacted", "fee": "120",
+        "note": "Synthetic follow-up",
+    })
+    for _ in range(2):
+        assert db.execute(query, (token, "actor-a", "save", entry)).fetchone()[0] == {"saved": True}
+    data = db.execute(query, (token, "actor-a", "read", None)).fetchone()[0]
+    assert len(data["pipeline"]) == 1
+    assert data["recent"][0]["external_id"] == RECORD[0]
+    assert data["planning"][0]["slug"] == "fixture-scheme"
+    assert db.execute(query, (token, "actor-b", "read", None)).fetchone()[0]["pipeline"] == []

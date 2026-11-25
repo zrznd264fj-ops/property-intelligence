@@ -90,12 +90,26 @@ def main():
     if not key or not dsn:
         raise SystemExit("Companies House key or worker database secret missing.")
     try:
-        with psycopg.connect(dsn, autocommit=True, connect_timeout=10, sslmode="verify-full") as db:
+        db = psycopg.connect(dsn, autocommit=True, connect_timeout=10, sslmode="verify-full")
+    except psycopg.Error as error:
+        diagnostic = str(error).lower()
+        categories = {
+            "network is unreachable": "network unreachable",
+            "could not translate host": "DNS lookup failed",
+            "password authentication failed": "password authentication failed",
+            "tenant or user not found": "pooler tenant or user mismatch",
+            "certificate": "certificate validation failed",
+            "timeout": "connection timed out",
+        }
+        category = next((label for sample, label in categories.items() if sample in diagnostic), "connection error")
+        raise SystemExit(f"Companies House database connection failed ({category}).") from None
+    try:
+        with db:
             result = acquire(db, key, int(os.getenv("COMPANIES_HOUSE_BATCH_LIMIT", "2")))
     except RuntimeError as error:
         raise SystemExit(f"Companies House acquisition failed ({error}).") from None
-    except (ValueError, psycopg.Error):
-        raise SystemExit("Companies House worker configuration or connection failed.") from None
+    except (ValueError, psycopg.Error) as error:
+        raise SystemExit(f"Companies House worker failed to start ({type(error).__name__}).") from None
     print(result)
 
 
