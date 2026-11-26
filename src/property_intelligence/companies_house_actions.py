@@ -34,8 +34,8 @@ def request_json(url, token, data=None):
         raise RuntimeError(f"Gateway HTTP {error.code}{code}") from None
 
 
-def process_area(token, key, area, pilot):
-    start = request_json(GATEWAY, token, {"action": "start", "data": {"pilot": pilot, "area": area}})
+def process_area(token, key, area, pilot, replay=None):
+    start = request_json(GATEWAY, token, {"action": "start", "data": {"pilot": pilot, "area": area, "replay_run": replay}})
     identity = {"run": start["run"], "area": area}
     try:
         records = []
@@ -55,8 +55,10 @@ def process_area(token, key, area, pilot):
         })
     except Exception as error:
         reason = f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
+        if isinstance(error, RuntimeError):
+            reason = str(error)
         request_json(GATEWAY, token, {"action": "fail", "data": {**identity, "reason": reason}})
-        raise
+        raise RuntimeError(f"batch {start['run']} ({area}): {reason}") from None
 
 
 def main():
@@ -69,10 +71,13 @@ def main():
         requested = os.environ.get("PILOT_AREA") or "england"
         pilot = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and requested != "checkpoint-canary"
         areas = [requested] if pilot else ["england", "wales"]
+        replays = {area: os.getenv("REPLAY_" + area.upper()) for area in ("england", "wales")}
+        if any(replays.values()):
+            areas = [area for area, run in replays.items() if run]
         failures = []
         for area in areas:
             try:
-                print(json.dumps({"area": area, **process_area(token, key, area, pilot)}))
+                print(json.dumps({"area": area, **process_area(token, key, area, pilot, replays[area])}))
             except Exception as error:
                 reason = f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
                 if isinstance(error, RuntimeError):

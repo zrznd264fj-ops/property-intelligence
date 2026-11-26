@@ -7,6 +7,14 @@ on:
         type: choice
         options: [england, wales, checkpoint-canary]
         default: england
+      replay_england:
+        description: Completed England database run UUID to retry
+        required: false
+        type: string
+      replay_wales:
+        description: Completed Wales database run UUID to retry
+        required: false
+        type: string
   schedule:
     - cron: '11 * * * *'
 permissions:
@@ -28,5 +36,7 @@ jobs:
       - name: Checkpoint a bounded page of company profiles
         env:
           PILOT_AREA: ${{ inputs.area }}
+          REPLAY_ENGLAND: ${{ inputs.replay_england }}
+          REPLAY_WALES: ${{ inputs.replay_wales }}
           COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY }}
         run: python -m property_intelligence.companies_house_actions

@@ -16,22 +16,25 @@ Deno.serve(async (request) => {
   } catch {
     return fail(400);
   }
-  if (!["read", "save"].includes(input?.action)) return fail(400);
+  if (!["read", "save", "review", "rmc"].includes(input?.action)) return fail(400);
   try {
-    const result = await fetch(project + "/rest/v1/rpc/charm_dashboard", {
+    const rpc = (name: string, args: unknown) => fetch(project + "/rest/v1/rpc/" + name, {
       method: "POST",
       headers: {apikey: service, Authorization: "Bearer " + service, "Content-Type": "application/json"},
-      body: JSON.stringify({gateway, actor_id: actor, action: input.action, entry: input.entry ?? null}),
+      body: JSON.stringify(args),
       signal: AbortSignal.timeout(12000),
     });
+    if (input.action === "review" || input.action === "rmc") {
+      const result = await rpc("charm_rmc_milestone", {
+        gateway, actor_id: actor, action: input.action === "rmc" ? "read" : "review", entry: input.entry ?? null,
+      });
+      if (!result.ok) return fail([401,403,409,400].includes(result.status) ? result.status : 502);
+      return new Response(result.body, {headers});
+    }
+    const result = await rpc("charm_dashboard", {gateway, actor_id: actor, action: input.action, entry: input.entry ?? null});
     if (!result.ok) return fail([401,403,409,400].includes(result.status) ? result.status : 502);
     if (input.action !== "read") return new Response(result.body, {headers});
-    const leads = await fetch(project + "/rest/v1/rpc/charm_shortlist", {
-      method: "POST",
-      headers: {apikey: service, Authorization: "Bearer " + service, "Content-Type": "application/json"},
-      body: JSON.stringify({gateway}),
-      signal: AbortSignal.timeout(12000),
-    });
+    const leads = await rpc("charm_shortlist", {gateway});
     const data = await result.json();
     data.leads = leads.ok ? await leads.json() : null;
     return new Response(JSON.stringify(data), {headers});
