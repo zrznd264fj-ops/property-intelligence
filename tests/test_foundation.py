@@ -172,7 +172,7 @@ def test_live_dashboard_and_pipeline_isolation(db):
     from psycopg.types.json import Jsonb
 
     token = "f" * 64
-    db.execute("INSERT INTO intelligence.dashboard_gateway VALUES (true, sha256(convert_to(%s,'UTF8')))", (token,))
+    db.execute("INSERT INTO intelligence.dashboard_gateway VALUES (true, sha256(convert_to(%s,'UTF8'))) ON CONFLICT (singleton) DO UPDATE SET token_hash=excluded.token_hash", (token,))
     db.execute("""INSERT INTO intelligence.planning_scheme
                   (slug,name,source_id,primary_authority,primary_reference,next_action)
                   VALUES ('fixture-scheme','Fixture scheme','fixture','test','fixture-ref','Check')""")
@@ -260,3 +260,35 @@ def test_acquisition_gateways_replay_and_checkpoint(db):
         assert saved["received"] == 1
         assert db.execute("""SELECT checkpoint->>'daily_london_validated_through'
                              FROM intelligence.coverage_scope WHERE source_id='gla-planning-london-datahub'""").fetchone() == (saved["end"],)
+
+
+def test_rmc_review_and_failure_resume(db):
+    from psycopg.types.json import Jsonb
+
+    token = "f" * 64
+    db.execute("INSERT INTO intelligence.dashboard_gateway VALUES (true, sha256(convert_to(%s,'UTF8'))) ON CONFLICT (singleton) DO UPDATE SET token_hash=excluded.token_hash", (token,))
+    db.execute("""INSERT INTO intelligence.commercial_lead
+        (lead_key,workflow,status,organisation,scope,scale,evidence_url,reason,next_action,last_checked,
+         evidence_score,fit_score,scale_score,timing_score)
+        VALUES ('rmc:12345678','rmc_rtm','researched prospect','Fixture','Fixture','Unknown',
+         'https://example.invalid/','Needs a check','Check',current_date,1,1,0,0)""")
+    db.execute("""INSERT INTO intelligence.source VALUES
+        ('companies-house:rmc-rtm:profiles','rmc_rtm','Fixture profiles')""")
+    db.execute("""INSERT INTO intelligence.coverage_scope
+        (source_id,area_code,country,checkpoint) VALUES
+        ('companies-house:rmc-rtm:profiles','wales','Wales','{"after":"12345678"}')""")
+    db.execute("SET LOCAL ROLE service_role")
+    run = db.execute("SELECT public.charm_acquire('start',%s)",
+                     (Jsonb({"area":"wales","pilot":True}),)).fetchone()[0]
+    db.execute("SELECT public.charm_acquire('fail',%s)",
+               (Jsonb({"run":run["run"],"area":"wales","reason":"Fixture upstream failure"}),))
+    query = "SELECT public.charm_rmc_milestone(%s,%s,%s,%s)"
+    detail = db.execute(query, (token,"actor-a","read",None)).fetchone()[0]
+    assert detail["acquisition_failures"][0]["id"] == run["run"]
+    assert detail["acquisition_failures"][0]["batch"]["checkpoint"] == {"after":"12345678"}
+    entry = {"lead_key":"rmc:12345678","request_id":"a8c8ae90-8cea-4dd6-bf38-1bbd3cf53b51",
+             "outcome":"rejected","rejection_reason":"No independent property evidence"}
+    for _ in range(2):
+        assert db.execute(query,(token,"actor-a","review",Jsonb(entry))).fetchone()[0] == {"saved": True}
+    assert db.execute(query,(token,"actor-a","read",None)).fetchone()[0]["reviews"]["rmc:12345678"]["outcome"] == "rejected"
+    assert db.execute(query,(token,"actor-b","read",None)).fetchone()[0]["reviews"] == {}
