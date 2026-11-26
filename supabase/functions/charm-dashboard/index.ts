@@ -11,12 +11,13 @@ Deno.serve(async (request) => {
   let input;
   try {
     const body = await request.text();
-    if (body.length > 4096) return fail(413);
+    if (body.length > 61000) return fail(413);
     input = JSON.parse(body);
+    if (input?.action !== 'crm_save' && body.length > 4096) return fail(413);
   } catch {
     return fail(400);
   }
-  if (!["read", "save", "review", "rmc", "map", "companies", "crm", "crm_save"].includes(input?.action)) return fail(400);
+  if (!["read", "save", "review", "rmc", "map", "companies", "crm", "crm_save", "overview"].includes(input?.action)) return fail(400);
   try {
     const rpc = (name: string, args: unknown) => fetch(project + "/rest/v1/rpc/" + name, {
       method: "POST",
@@ -24,6 +25,10 @@ Deno.serve(async (request) => {
       body: JSON.stringify(args),
       signal: AbortSignal.timeout(12000),
     });
+    if (input.action === "overview") {
+      const result = await rpc("charm_crm_overview", {gateway, actor_id: actor});
+      return result.ok ? new Response(result.body, {headers}) : fail(502);
+    }
     if (["map","companies","crm","crm_save"].includes(input.action)) {
       const result = await rpc("charm_app_data", {
         gateway, actor_id: actor, action: input.action, entry: input.entry ?? null,
