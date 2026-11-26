@@ -292,3 +292,39 @@ def test_rmc_review_and_failure_resume(db):
         assert db.execute(query,(token,"actor-a","review",Jsonb(entry))).fetchone()[0] == {"saved": True}
     assert db.execute(query,(token,"actor-a","read",None)).fetchone()[0]["reviews"]["rmc:12345678"]["outcome"] == "rejected"
     assert db.execute(query,(token,"actor-b","read",None)).fetchone()[0]["reviews"] == {}
+
+
+def test_app_crm_persistence_isolation_and_idempotence(db):
+    from psycopg.types.json import Jsonb
+
+    token = "f" * 64
+    db.execute("""INSERT INTO intelligence.dashboard_gateway VALUES (true,sha256(convert_to(%s,'UTF8')))
+               ON CONFLICT (singleton) DO UPDATE SET token_hash=excluded.token_hash""",(token,))
+    db.execute("SET LOCAL ROLE service_role")
+    query = "SELECT public.charm_app_data(%s,%s,%s,%s)"
+
+    def call(actor, action, value=None):
+        return db.execute(query, (token,actor,action,Jsonb(value))).fetchone()[0]
+
+    entry = {
+        "id":"2604f3fd-7bba-482a-9df9-b6a9df51069e",
+        "request_id":"7c21d008-9bd1-4a15-856a-93826b2665f9",
+        "source_key":"fixture:source","revision":0,"organisation":"Fixture company",
+        "site":"Fixture building","stage":"To qualify","contact":"Office",
+        "follow_up":"2026-12-03","note":"Check the source",
+    }
+    assert call("actor-a","crm_save",entry) == {"saved":True}
+    assert call("actor-a","crm_save",entry) == {"saved":True}
+    current = call("actor-a","crm")[0]
+    assert current["follow_up"] == "2026-12-03"
+    assert len(current["activity"]) == 1
+    assert call("actor-b","crm") == []
+    with pytest.raises(psycopg.errors.SerializationFailure), db.transaction():
+        call("actor-b","crm_save",{**entry,"revision":1})
+    update = {**entry,"revision":1,"stage":"Contacted","note":"Logged call",
+              "request_id":"7c21d008-9bd1-4a15-856a-93826b2665f0"}
+    assert call("actor-a","crm_save",update) == {"saved":True}
+    assert call("actor-a","crm")[0]["revision"] == 2
+    assert len(call("actor-a","crm")[0]["activity"]) == 2
+    assert isinstance(call("actor-a","map"),list)
+    assert isinstance(call("actor-a","companies",{"query":"fixture","offset":0}),list)

@@ -16,7 +16,7 @@ Deno.serve(async (request) => {
   } catch {
     return fail(400);
   }
-  if (!["read", "save", "review", "rmc"].includes(input?.action)) return fail(400);
+  if (!["read", "save", "review", "rmc", "map", "companies", "crm", "crm_save"].includes(input?.action)) return fail(400);
   try {
     const rpc = (name: string, args: unknown) => fetch(project + "/rest/v1/rpc/" + name, {
       method: "POST",
@@ -24,6 +24,17 @@ Deno.serve(async (request) => {
       body: JSON.stringify(args),
       signal: AbortSignal.timeout(12000),
     });
+    if (["map","companies","crm","crm_save"].includes(input.action)) {
+      const result = await rpc("charm_app_data", {
+        gateway, actor_id: actor, action: input.action, entry: input.entry ?? null,
+      });
+      if (!result.ok) {
+        const detail = await result.json().catch(()=>null);
+        return fail(["23505","40001"].includes(detail?.code) ? 409 :
+          [401,403,409,400].includes(result.status) ? result.status : 502);
+      }
+      return new Response(result.body, {headers});
+    }
     if (input.action === "review" || input.action === "rmc") {
       const result = await rpc("charm_rmc_milestone", {
         gateway, actor_id: actor, action: input.action === "rmc" ? "read" : "review", entry: input.entry ?? null,
